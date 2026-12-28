@@ -8,7 +8,7 @@ import { AgentChat, Icon, ScrollView, SidebarRow } from "@getpaseo/plugin/client
 import { refresh, type Snapshot } from "../shared/radar";
 import { liveGroup, priority, type Live } from "./live";
 import { chatWidth } from "./width";
-import { assistantName, assistantQuery } from "./cc";
+import { assistantName, assistantQuery, selectDesk } from "./cc";
 import { preferences } from "./settings";
 import { flagged, marker, url, displayTime, project, type Phase, type Row } from "./model";
 
@@ -58,16 +58,20 @@ export function Header({ theme, host, openPopover, useData, update }: PluginSide
 }
 
 function useAssistant(hostId: string) {
-  const hosts = [hostId];
+
   const settings = useSettings(preferences);
-  const groups = useWorkspaces({ hosts, groupBy: w => ({ key: w.id,
+  const groups = useWorkspaces({ groupBy: w => ({ key: w.hostId + "/" + w.id,
     title: w.archivingAt || w.background ? undefined : w.title?.trim() || w.name }) });
   const names = new Map(groups.flatMap(g => g.title == null ? [] : [[g.key, g.title] as const]));
-  const query = assistantQuery(names, settings.status === "ready" ? settings.values.assistantWorkspace : "");
-  const [ref] = useAgents({ hosts, ...query });
-  const agent = useAgent(ref ?? "", a => ({ id: a.id, title: a.title, workspaceId: a.workspaceId }));
+  const preference = settings.status === "ready" ? settings.values.assistantWorkspace.trim() : "";
+  const { where, orderBy, rank } = assistantQuery(names, preference);
+  const matches = useAgents({ where, orderBy, groupBy: a => String(rank(a)) });
+  const desk = matches.find(g => g.key === "3");
+  const refs = desk?.items ?? matches.flatMap(g => g.items);
+  const ref = selectDesk(refs, hostId, !!preference || !!desk);
+  const agent = useAgent(ref ?? "", a => ({ id: a.id, hostId: a.hostId, title: a.title, workspaceId: a.workspaceId }));
   const selected = settings.status === "ready" && ref ? agent : null;
-  return { agent: selected, name: assistantName(selected && names.get(selected.workspaceId)), workspaces: groups.flatMap(g => g.items) };
+  return { agent: selected, name: assistantName(selected && names.get(selected.hostId + "/" + selected.workspaceId)), workspaces: groups.flatMap(g => g.items) };
 }
 
 function AssistantChat({ assistant, theme }: {
@@ -79,7 +83,7 @@ function AssistantChat({ assistant, theme }: {
   if (typeof AgentChat !== "function") return <Text style={label}>当前客户端不支持内嵌对话</Text>;
   return <View style={{ flex: 1 }}>
     <Text numberOfLines={1} style={label}>{name} · {agent.title || "主会话"}</Text>
-    <AgentChat key={agent.id} agentId={agent.id} />
+    <AgentChat key={agent.hostId + agent.id} hostId={agent.hostId} agentId={agent.id} />
   </View>;
 }
 

@@ -50,3 +50,18 @@ test("assistant label preserves workspace spelling and provides a neutral empty 
   assert.equal(assistantName(null), "主助理");
   assert.equal(assistantName(" "), "主助理");
 });
+
+import { selectDesk } from "../client/cc";
+test("unique remote secretary beats generic provider and cannot collide by workspace ID", () => {
+  for (const title of ["📬 助理秘书总台", "助理秘书总台"]) {
+    const map = new Map([["here/a", "Editor"], ["there/a", title]]);
+    const remote = { ...main, hostId: "there", provider: "antigravity/model" };
+    const local = { ...main, hostId: "here" };
+    assert.equal(assistantQuery(map).rank(remote), 3);
+    assert.equal(assistantQuery(map, title).where(local), false);
+    assert.equal(assistantQuery(map, title).where(remote), true);
+    assert.equal(selectDesk([remote], "here", true), remote);
+    assert.equal(selectDesk([remote, local], "here", true), undefined);
+    assert.equal(selectDesk([remote, local], "here", false), local);
+  }
+});
