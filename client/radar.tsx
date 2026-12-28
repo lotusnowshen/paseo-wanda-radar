@@ -66,7 +66,7 @@ function useAssistant(hostId: string) {
   const preference = settings.status === "ready" ? settings.values.assistantWorkspace.trim() : "";
   const { where, orderBy, rank } = assistantQuery(names, preference);
   const matches = useAgents({ where, orderBy, groupBy: a => String(rank(a)) });
-  const desk = matches.find(g => g.key === "3");
+  const desk = matches.find(g => g.key === "4") ?? matches.find(g => g.key === "3");
   const refs = desk?.items ?? matches.flatMap(g => g.items);
   const ref = selectDesk(refs, hostId, !!preference || !!desk);
   const agent = useAgent(ref ?? "", a => ({ id: a.id, hostId: a.hostId, title: a.title, workspaceId: a.workspaceId }));

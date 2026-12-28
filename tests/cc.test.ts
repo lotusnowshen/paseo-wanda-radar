@@ -65,3 +65,10 @@ test("unique remote secretary beats generic provider and cannot collide by works
     assert.equal(selectDesk([remote, local], "here", false), local);
   }
 });
+
+test("role survives rename and outranks stale settings and title matches", () => {
+  const renamed = { ...fallback, labels: { "wanda.role": "secretary" }, hostId: "remote" };
+  assert.equal(assistantQuery(names).rank(renamed), 4);
+  assert.equal(resolve([main, renamed], "My Desk"), renamed);
+  assert.equal(resolve([{ ...renamed, background: true }]), null);
+});
