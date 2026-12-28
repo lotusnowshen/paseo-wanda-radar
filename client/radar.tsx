@@ -4,45 +4,50 @@ import {
   openExternalUrl, useAgent, useAgents, useRpc, useSettings, useWorkspaces,
   type PluginPopoverProps, type PluginScreenProps, type PluginSidebarItemProps,
 } from "@getpaseo/plugin/client";
-import { AgentChat, Icon, ScrollView, SidebarRow, WorkspaceRowBadge } from "@getpaseo/plugin/client/ui";
-import { refresh, type Item, type Snapshot } from "../shared/radar";
+import { AgentChat, Icon, ScrollView, SidebarRow } from "@getpaseo/plugin/client/ui";
+import { refresh, type Snapshot } from "../shared/radar";
+import { liveGroup, priority, type Live } from "./live";
 import { chatWidth } from "./width";
 import { assistantName, assistantQuery } from "./cc";
-import { preferences, savePreference } from "./preferences";
-import { badge, destination, displayTime, extraAttentionKind, project, sidebarState, type Row } from "./model";
+import { preferences } from "./settings";
+import { flagged, marker, url, displayTime, project, type Phase, type Row } from "./model";
 
 type Store = { useData(): Snapshot | undefined; update(data: Snapshot): void };
 
 function useRadar(hostId: string, data?: Snapshot) {
-  const hosts = [hostId];
-  const groups = useAgents({ hosts, groupBy: a => a.workspaceId });
-  const agents = groups.flatMap(g => g.items.map(a => ({ id: a.id, workspaceId: g.key })));
-  const bgWorkspaces = new Set(useWorkspaces({ hosts, where: w => w.background }).map(w => w.id));
-  const waitingWorkspaces = new Set(useWorkspaces({ hosts, where: w => w.indicator === "waiting" }).map(w => w.id));
-  const wsState = (id: string) => ({ background: bgWorkspaces.has(id), waiting: waitingWorkspaces.has(id) });
-  const attention = useAgents({ hosts, where: a => !a.background && a.requiresAttention });
-  const errors = useAgents({ hosts, where: a => a.requiresAttention && a.attentionReason === "error" });
-  const extraCritical = useAgents({ hosts, where: a => extraAttentionKind(a, wsState(a.workspaceId)) === "critical" });
-  const extraNormal = useAgents({ hosts, where: a => extraAttentionKind(a, wsState(a.workspaceId)) === "normal" });
-  return project(data?.items ?? [], agents, attention, errors, [...extraCritical, ...extraNormal]);
+  const workspaces = data?.workspaces ?? {};
+  const hosts = Array.from(new Set([hostId, ...Object.values(workspaces).map(w => w.serverId)]));
+  const groups = useAgents({ hosts, where: a => !a.background, groupBy: a => a.workspaceId });
+  const agents = groups.flatMap(g => g.items.map(a => ({ id: a.id, hostId: a.hostId, workspaceId: g.key })));
+  const attention = useAgents({ hosts, where: a => !a.background && flagged(a),
+    groupBy: a => a.status === "error" ? "error" : a.attentionReason ?? "" });
+  const flags = attention.flatMap(group => group.items.map(a => ({
+    id: a.id, requiresAttention: true, attentionReason: group.key,
+  })));
+  const phases = useAgents({ hosts, where: a => !a.background, groupBy: a => {
+    const row = workspaces[a.workspaceId];
+    const members = groups.filter(g => g.key === a.workspaceId);
+    const live = liveGroup(members, row?.syncedMs ?? data?.workspaceSynced?.[a.workspaceId], row?.agentSynced, !!data?.synced)(a);
+    return JSON.stringify([a.workspaceId, live]);
+  }});
+  const active: Phase[] = [];
+  for (const live of priority) for (const group of phases) {
+    const [workspaceId, phase] = JSON.parse(group.key) as [string, Live | "quiet"];
+    if (phase !== live || active.some(p => p.workspaceId === workspaceId)) continue;
+    const ref = group.items[0];
+    if (ref) active.push({ workspaceId, live, serverId: ref.hostId, agentId: ref.id });
+  }
+  return project(data?.items ?? [], agents, flags, [], active, workspaces);
 }
 
-export function WorkspaceBadge({ items, hostId }: { items: Item[]; hostId: string }) {
-  const flagged = useAgents({ hosts: [hostId], where: a =>
-    a.workspaceId === items[0].workspaceId && a.requiresAttention });
-  const props = badge(items, flagged.map(a => ({ id: a.id, workspaceId: items[0].workspaceId })));
-  return props && <WorkspaceRowBadge {...props} />;
-}
-
-export function Header({ theme, host, currentScreen, openPopover, useData, update }: PluginSidebarItemProps & Store) {
+export function Header({ theme, host, openPopover, useData, update }: PluginSidebarItemProps & Store) {
   const data = useData();
   const { urgent } = useRadar(host.id, data);
   const clocks = urgent.filter(i => i.due).length;
   const c = theme.colors;
   const size = theme.fontSize?.sm ?? 12;
-  const row = sidebarState(currentScreen?.screenId, () => openPopover(props =>
-    <RadarView {...props} useData={useData} update={update} />));
-  return <SidebarRow icon="Radar" {...row}
+  return <SidebarRow icon="Radar" onPress={() => openPopover(props =>
+    <RadarView {...props} useData={useData} update={update} />)}
     trailing={<View style={{ flexDirection: "row", alignItems: "center", gap: 5 }}>
       <Text style={{ fontSize: size, color: urgent.length ? c.statusDanger : c.foregroundMuted,
         backgroundColor: c.surface2, fontWeight: "600", borderRadius: 6, paddingHorizontal: 7, paddingVertical: 2 }}>
@@ -78,45 +83,39 @@ function AssistantChat({ assistant, theme }: {
   </View>;
 }
 
+let preferredWidth: number | undefined;
 // React Native Web supports the resize cursor beyond native ViewStyle's cursor union.
 const gripStyle = Platform.OS === "web" ? { cursor: "col-resize" as ViewStyle["cursor"], userSelect: "none" } : null;
 
 function ChatPane({ width, theme, children }: {
   width: number; theme: PluginScreenProps["theme"]; children: ReactNode;
 }) {
-  const settings = useSettings(preferences);
-  const saved = settings.status === "ready" ? settings.values.chatWidth : undefined;
-  const [preferred, setPreferred] = useState<number>();
+  const [preferred, setPreferred] = useState(preferredWidth);
   const [dragging, setDragging] = useState(false);
   const pan = useMemo(() => {
     let start = 0;
-    let moved: number | undefined;
-    function finish() {
-      setDragging(false);
-      if (moved !== undefined && moved !== start) void savePreference(settings, { chatWidth: moved });
-    }
+    const finish = () => setDragging(false);
     return PanResponder.create({
       onStartShouldSetPanResponder: () => true,
       onPanResponderGrant(event) {
         if (Platform.OS === "web") event.preventDefault();
-        moved = undefined;
-        start = chatWidth(width, saved);
+        start = chatWidth(width, preferredWidth);
         setDragging(true);
       },
       onPanResponderMove(_, { dx }) {
-        moved = chatWidth(width, start, dx);
-        setPreferred(moved);
+        preferredWidth = chatWidth(width, start, dx);
+        setPreferred(preferredWidth);
       },
       onPanResponderRelease: finish,
       onPanResponderTerminate: finish,
     });
-  }, [width, saved, settings.status === "ready" && settings.revision]);
+  }, [width]);
   return <>
     {width > 0 && <View {...pan.panHandlers} style={[gripStyle, { width: 8, marginLeft: 8, alignItems: "center" }]}>
       <View pointerEvents="none" style={{ flex: 1, width: 1,
         backgroundColor: dragging ? theme.colors.accent : theme.colors.border }} />
     </View>}
-    <View style={width ? { width: chatWidth(width, preferred ?? saved) } : { flex: 1 }}>{children}</View>
+    <View style={width ? { width: chatWidth(width, preferred) } : { flex: 1 }}>{children}</View>
   </>;
 }
 
@@ -129,10 +128,11 @@ export function RadarView(props: RadarProps) {
   const [width, setWidth] = useState(0);
   const [chat, setChat] = useState<boolean>();
   const data = useData();
-  const { urgent, running, far, done, extra, extraTarget } = useRadar(host.id, data);
+  const { urgent, running, far, done, extra } = useRadar(host.id, data);
   const workspaces = assistant.workspaces;
   const reload = useRpc(refresh);
-  const [expanded, expand] = useState(false);
+  const [showFar, toggleFar] = useState(false);
+  const [showDone, toggleDone] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const c = theme.colors;
@@ -148,26 +148,24 @@ export function RadarView(props: RadarProps) {
     finally { setBusy(false); }
   }
 
-  async function openPath(path: string | null) {
-    if (!path) return;
-    try {
-      await openExternalUrl("paseo://h/" + encodeURIComponent(host.id) + "/" + path);
-      if (!props.full) props.close();
-    } catch { setError("无法打开该会话或工作区"); }
-  }
-
   function renderRow(row: Row, index: number) {
-    const path = destination(row, workspaces);
-    const marker = row.due ? "⏰ " : row.alert ? "⚡ " : "";
-    const stamp = displayTime(row, data?.daemonDate);
+    const path = url(row, workspaces, host.id);
+    async function jump() {
+      if (!path) return;
+      try {
+        await openExternalUrl(path);
+        if (!props.full) props.close();
+      } catch { setError("无法打开该会话或工作区"); }
+    }
+    const stamp = displayTime(row);
     const time = stamp && !row.title.includes(stamp) ? stamp + " · " : "";
-    return <Pressable key={index} disabled={!path} onPress={() => void openPath(path)} accessibilityRole={path ? "link" : "text"}
+    return <Pressable key={index} disabled={!path} onPress={jump} accessibilityRole={path ? "link" : "text"}
       style={({ pressed }) => ({ flexDirection: "row", alignItems: "center", gap: 6,
         backgroundColor: pressed ? c.surface2 : c.surface1, padding: full ? 12 : 8,
         borderWidth: 1, borderColor: c.border, borderRadius: 8 })}>
       <View style={{ flex: 1, gap: full ? 5 : 2 }}>
-        <Text numberOfLines={full ? 2 : 1} style={normal}>{marker}{time}{row.title}</Text>
-        {!!row.summary && <Text numberOfLines={full ? 2 : 1} style={small}>{row.summary}</Text>}
+        <Text numberOfLines={full ? 2 : 1} style={normal}>{marker(row)}{time}{row.title}</Text>
+        {!!(row.summary || row.hostLabel) && <Text numberOfLines={full ? 2 : 1} style={small}>{[row.hostLabel, row.summary].filter(Boolean).join(" · ")}</Text>}
       </View>
       {!!path && <Text style={small}>↗</Text>}
     </Pressable>;
@@ -180,19 +178,30 @@ export function RadarView(props: RadarProps) {
       {rows.map(renderRow)}
     </View>;
   }
-  const message = [error, ...(data?.notices ?? [])].filter(Boolean).join(" · ");
+  const unavailable = data?.unavailable.join("、");
   const synced = data?.synced ? new Date(data.synced).toTimeString().slice(0, 8) : "未同步";
   const pending = extra > 0 && data?.synced && !data.unavailable.includes("now") ? extra : 0;
-  const pendingPath = extraTarget ? "agent/" + encodeURIComponent(extraTarget) : null;
   const refreshButton = (
     <Pressable accessibilityRole="button" accessibilityLabel="刷新" disabled={busy} onPress={sync} style={{ padding: 9 }}>
       <Icon name="RefreshCw" size={16} color={busy ? c.accent : c.foregroundMuted} />
     </Pressable>
   );
-  const notice = !!message && <Text style={{ ...small, color: c.statusWarning }}>
-    {message}</Text>;
-  const decisions = section("待我拍板 / 今日死线", c.statusDanger, urgent);
-  const machines = section(full ? "机器在途 / 等待中" : "机器在途", c.statusSuccess, running);
+  const notice = !!(error || unavailable) && <Text style={{ ...small, color: c.statusWarning }}>
+    {error || unavailable + " 暂不可用"}</Text>;
+  const decisions = section("待我拍板 / 异常处理", c.statusDanger, urgent);
+  const machines = section("机器运行 / 外部等回执", c.foregroundMuted, running);
+
+  function folded(title: string, rows: Row[], expanded: boolean, toggle: (v: boolean) => void) {
+    return <View style={{ paddingVertical: 6 }}>
+      <Pressable accessibilityRole="button" accessibilityState={{ expanded }} onPress={() => toggle(!expanded)}
+        style={{ borderTopWidth: 1, borderColor: c.border, paddingVertical: 10 }}>
+        <Text style={small}>{title} ({rows.length})　{expanded ? "▴" : "▾"}</Text>
+      </Pressable>
+      {expanded && <View style={{ gap: 6 }}>{rows.map(renderRow)}</View>}
+    </View>;
+  }
+  const later = folded("🧭 远期雷达", far, showFar, toggleFar);
+  const recent = folded("⚪ 最近完成", done, showDone, toggleDone);
 
   if (full) {
     const wide = width >= 840 && !layout.compact;
@@ -206,12 +215,8 @@ export function RadarView(props: RadarProps) {
           <Text style={{ ...normal, fontSize: theme.fontSize?.xl ?? 20, fontWeight: "600" }}>任务雷达 · 全景</Text>
           <Text numberOfLines={1} style={small}>仅只读 · 变更请对话 {assistant.name}　{synced}</Text>
         </View>
-        {pending > 0 && <Pressable disabled={!pendingPath} onPress={() => void openPath(pendingPath)}
-          accessibilityRole={pendingPath ? "link" : "text"}
-          style={({ pressed }) => ({ backgroundColor: pressed ? c.surface2 : c.surface1,
-            paddingHorizontal: 10, paddingVertical: 5, borderRadius: 16 })}>
-          <Text style={{ ...small, color: c.statusWarning }}>⚡ {pending} 个未纳管会话待处理{pendingPath ? " ↗" : ""}</Text>
-        </Pressable>}
+        {pending > 0 && <Text style={{ ...small, color: c.statusWarning, backgroundColor: c.surface1,
+          paddingHorizontal: 10, paddingVertical: 5, borderRadius: 16 }}>⚡ {pending} 个未纳管会话待处理</Text>}
         <Pressable accessibilityRole="button" accessibilityState={{ expanded: showChat }}
           onPress={() => setChat(!showChat)} style={{ padding: 8, maxWidth: "50%" }}>
           <Text numberOfLines={1} style={small}>{showChat ? "收起" : "对话"} {assistant.name}</Text>
@@ -224,14 +229,8 @@ export function RadarView(props: RadarProps) {
           <View style={{ flexDirection: "row", flexWrap: "wrap", gap: wide ? 18 : 10 }}>
             <View style={column}>{decisions}</View>
             <View style={column}>{machines}</View>
-            <View style={column}>
-              {section("远距雷达", c.foregroundMuted, far, "🧭")}
-              <Pressable accessibilityRole="button" accessibilityState={{ expanded }} onPress={() => expand(!expanded)}
-                style={{ borderTopWidth: 1, borderColor: c.border, paddingVertical: 12 }}>
-                <Text style={small}>⚪ 最近刚收尾 ({done.length})　{expanded ? "▴" : "▾"}</Text>
-              </Pressable>
-              {expanded && <View style={{ gap: 6 }}>{done.map(renderRow)}</View>}
-            </View>
+            <View style={column}>{later}</View>
+            <View style={column}>{recent}</View>
           </View>
         </ScrollView>}
         {showChat && <ChatPane width={wide ? width : 0} theme={theme}>
@@ -254,16 +253,10 @@ export function RadarView(props: RadarProps) {
     <ScrollView style={{ flexShrink: 1 }} contentContainerStyle={{ paddingVertical: 12 }}>
       {notice}
       {decisions}
-      {pending > 0 && <Pressable disabled={!pendingPath} onPress={() => void openPath(pendingPath)}
-        accessibilityRole={pendingPath ? "link" : "text"} style={{ marginBottom: 12 }}>
-        <Text numberOfLines={1} style={small}>⚡ 另有 {pending} 个未纳管会话待处理{pendingPath ? " ↗" : ""}</Text>
-      </Pressable>}
+      {pending > 0 && <Text numberOfLines={1} style={{ ...small, marginBottom: 12 }}>⚡ 另有 {pending} 个未纳管会话待处理</Text>}
       {machines}
-      <Pressable accessibilityRole="button" accessibilityState={{ expanded }} onPress={() => expand(!expanded)}
-        style={{ paddingVertical: 7 }}>
-        <Text style={small}>🧭 远距雷达 ({far.length})　{expanded ? "▴" : "▾"}</Text>
-      </Pressable>
-      {expanded && <View style={{ gap: 5 }}>{far.map(renderRow)}</View>}
+      {later}
+      {recent}
     </ScrollView>
     <Text style={{ ...small, borderTopWidth: 1, borderColor: c.border, paddingVertical: 10 }}>
       仅只读视图 · 变更请对话 {assistant.name}　{synced}

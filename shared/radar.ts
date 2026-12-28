@@ -1,15 +1,25 @@
 import { defineRpc, defineSubscription } from "@getpaseo/plugin";
 import { z } from "zod";
 
+import { envelope, timestamps } from "./unified";
+export { timestamps } from "./unified";
 const item = z.object({
+  serverId: z.string().optional(), hostLabel: z.string().optional(), whenMs: z.number().optional(),
+  kind: z.enum(["hand","block","wait","done","far","running","background"]).optional(),
   section: z.enum(["running", "handed", "done", "radar"]),
   title: z.string(), summary: z.string(),
   workspaceId: z.string().optional(), agentId: z.string().optional(),
   pr: z.string().optional(), time: z.string().optional(), due: z.boolean(),
   warning: z.boolean(),
 });
-const snapshot = z.object({
-  daemonDate: z.string(), notices: z.array(z.string()),
+export const published = envelope.extend({
+  items: z.array(item.extend({
+    serverId: z.string().min(1), hostLabel: z.string(), workspaceId: z.string().min(1),
+    agentId: z.string().min(1), whenMs: z.number().int().nonnegative(),
+  })),
+});
+const snapshot = envelope.partial().extend({
+  workspaceSynced: timestamps.optional(),
   items: z.array(item), unavailable: z.array(z.string()), synced: z.number(),
 });
 export type Item = z.infer<typeof item>;

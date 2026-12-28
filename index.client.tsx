@@ -2,7 +2,11 @@ import type { PluginClientContext, PluginSidebarItemProps, PluginWorkspaceRowBad
 import { useSyncExternalStore } from "react";
 import { watch, type Snapshot } from "./shared/radar";
 import { AssistantSettings } from "./client/settings";
-import { Header, RadarView, WorkspaceBadge } from "./client/radar";
+import { WorkspaceRowBadge } from "@getpaseo/plugin/client/ui";
+import { displayBadge, ownsBadge } from "./client/badge";
+import { badge } from "./client/model";
+import { useLive, usePeerStamp } from "./client/live";
+import { Header, RadarView } from "./client/radar";
 
 export default function contribute(client: PluginClientContext) {
   // One stream per installation, shared even when many workspace rows are mounted.
@@ -22,7 +26,7 @@ export default function contribute(client: PluginClientContext) {
   let stopped = false;
   function offline() {
     if (stopped || retry) return;
-    update({ items: [], synced: 0, daemonDate: "", notices: ["Wanda 暂不可用"], unavailable: ["Wanda"] });
+    update({ items: [], synced: 0, unavailable: ["Wanda"] });
     retry = setTimeout(() => { retry = undefined; stream = connect(); }, 10_000);
   }
   function connect() {
@@ -45,8 +49,15 @@ export default function contribute(client: PluginClientContext) {
   const badges = client.addWorkspaceRowBadgeItem({
     id: "status", title: "任务雷达", icon: "Radar",
     Component: ({ workspaceId, host }: PluginWorkspaceRowBadgeItemProps) => {
-      const rows = useData()?.items.filter(i => i.workspaceId === workspaceId);
-      return rows?.length ? <WorkspaceBadge items={rows} hostId={host.id} /> : null;
+      const data = useData();
+      const row = data?.workspaces?.[workspaceId];
+      const items = data?.items.filter(i => i.workspaceId === workspaceId) ?? [];
+      const stamp = data?.synced ? data.publishedAtMs ?? 0 : -1;
+      const peer = usePeerStamp("radar", host.id, workspaceId, stamp);
+      const live = useLive(host.id, workspaceId, row?.syncedMs ?? data?.workspaceSynced?.[workspaceId], row?.agentSynced, !!data?.synced);
+      if (!ownsBadge("radar", stamp, peer)) return null;
+      const props = !live && !row ? badge(items, []) : undefined;
+      return <WorkspaceRowBadge {...(props ?? displayBadge(live, row))} />;
     },
   });
   return () => { stopped = true; clearTimeout(retry); stream(); header(); badges(); screen(); settings(); };

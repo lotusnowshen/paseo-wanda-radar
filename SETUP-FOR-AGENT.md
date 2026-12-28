@@ -2,6 +2,8 @@
 
 收到用户安装授权后，在运行目标 Paseo 守护进程的机器上按顺序执行。以下命令适用于 Bash。不要把记忆正文、凭据或完整的守护进程配置贴到回复中。安装、合并规则和初始化记忆是三件独立的事，只在用户授权范围内执行。若你不是记忆所有者，把第 3、4 步交给用户的主助理。
 
+先确认使用哪种数据源。配套 [Wanda Radar Watcher](https://github.com/lotusnowshen/wanda-radar-watcher) 时，检查本机的 `~/.wanda/state/radar-snapshot.json` 和两端的 `generation`。已有有效快照时只做环境检查、安装和界面验收，不写入记忆。下文的 Wanda CLI 检查和第 3、4 步的记忆配置适用于 Markdown 模式。
+
 ## Step 1　检查环境
 
 ```bash
@@ -23,7 +25,7 @@ wanda memory topics --json
 核对仓库来源和待安装代码。下列命令安装执行时的 main 分支版本。
 
 ```bash
-paseo plugin install github:current1990/paseo-wanda-radar --ref main
+paseo plugin install github:lotusnowshen/paseo-wanda-radar --ref main
 paseo plugin ls paseo-wanda-radar
 paseo plugin logs paseo-wanda-radar
 ```
@@ -41,7 +43,7 @@ wanda memory read --json
 wanda memory write '{"expectedVersion":"<读取返回的完整 version>","op":"add","text":"\n<确认后的长期规则>\n"}' --json
 ```
 
-**获取任务指针**　运行 `paseo ls --global --json`，按主机、工作区和会话名称核实目标。取同一条记录的 `workspaceId`（完整 `wks_...`）与 `id` 的前 8 位十六进制字符。也可以使用 Paseo MCP 工具返回的工作区和会话 ID。目录可能被多个工作区共用，不能仅凭路径匹配。前缀冲突时仅记录工作区，无法确认时省略指针。
+**获取任务指针**　运行 `paseo ls --global --json`，按主机、工作区和会话名称核实目标。取同一条记录的 `workspaceId`（完整工作区 ID）与 `id` 的前 8 位十六进制字符。也可以使用 Paseo MCP 工具返回的工作区和会话 ID。目录可能被多个工作区共用，不能仅凭路径匹配。前缀冲突时仅记录工作区，无法确认时省略指针。
 
 将以下规则块合并到现有 `BOT.md` 的工作流程部分，或将其作为长期记忆管理约定并入 `MEMORY.md`。只选一处，保留已有规则，避免重复。如目标由 Wanda 管理，必须先读版本并经 Wanda 接口合并。模板中的任务格式是示意，禁止把示例当作真实任务写入。
 
@@ -53,14 +55,14 @@ wanda memory write '{"expectedVersion":"<读取返回的完整 version>","op":"a
    - ## Running / Waiting 只列正在执行或等待明确触发条件的任务。
    - ## Handed Off 只列确实需要用户决定、验收或解阻的事项，写清需要用户做什么。
    - ## Just Completed 只留最近收尾的简短结果，定期移除旧项。一个事项只占一个分区。
-   实际标题必须顶格独占一行。每个任务占一行，格式为「- **简短标题**：一句话进度摘要（wks_xxx · 8位agentId）」。人话在前，指针置末尾。用真实工作区 ID 和会话 ID 的前 8 位十六进制字符替换占位符，无指针时省略，不猜测。
+   实际标题必须顶格独占一行。每个任务占一行，格式为「- **简短标题**：一句话进度摘要（工作区 ID · 会话 ID 前 8 位）」。人话在前，指针置末尾。用真实工作区 ID 和会话 ID 的前 8 位十六进制字符替换占位符，无指针时省略，不猜测。
 3. memory/assistant-radar.md 只保存有明确收口条件的远期跟进，不收录长期生活习惯或没有终点的爱好。每项一行，格式为「- **简短标题**（until YYYY-MM-DD HH:MM）：到期前需要完成的具体动作」。替换成守护进程本地时区的真实日期和时间。没有确定时间但有明确收口事件时可省略 until。距死线不超过 24 小时自动置顶，已过期仍显示。收口后及时移除，开始执行时转到 now，避免重复。常驻周期巡检平时不写入 now 与 assistant-radar，仅在触发需人工介入的异常时写入 now 的 Handed Off。
 4. 主助理独占记忆写入。雷达只通过 Wanda CLI 读取，不更改记忆。子代理汇报结果，由主助理核实后统一更新。每次写入前读目标主题，使用返回的完整 version 作为 expectedVersion，已有内容按唯一原文做 patch 或 remove。遇到冲突先重读、合并，禁止盲重试、覆盖文件、绕开 Wanda 锁或另建任务库。
 ```
 
 ## Step 4　仅初始化缺失主题并验收
 
-未初始化的主题默认显示为空，初始化是可选操作。先分别在本机检查读取结果。已有主题即使为空也保留。权限错误、读取失败、截断或无效 JSON 都不能视为缺失。
+未初始化的主题会标为暂不可用，初始化是可选操作。先分别在本机检查读取结果。已有主题即使为空也保留。权限错误、读取失败、截断或无效 JSON 都不能视为缺失。
 
 ```bash
 wanda memory read --topic now --json

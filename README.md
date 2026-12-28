@@ -1,8 +1,24 @@
 # Paseo Wanda Radar（任务雷达）
 
-一个极简、**100% 纯只读**的 [Paseo](https://paseo.sh) 插件：将 [Wanda](https://github.com/robbin/wanda) 记忆中的在途事项、待拍板决策与临近死线，与 Paseo 实时会话状态合流，直接投射到侧边栏徽章、轻浮层速览与可展开的三栏全景大盘中。
+在 Paseo 侧栏查看工作区状态，打开浮层处理待拍板事项和临近死线。展开全景页后，可以按主机跳转到对应会话，或直接与主助理对话。
 
-> Read-only task radar plugin for Paseo (`>=0.22.1`) powered by local `wanda` CLI memory topics (`now` and `assistant-radar`).
+本仓库独立维护 **10 档统一结构化快照版**，与 [Wanda Radar Watcher](https://github.com/lotusnowshen/wanda-radar-watcher) 配套，支持单机或多机共用一份任务概览。插件只读，未部署巡检守护进程时也可以使用 Wanda 的 Markdown 主题。
+
+> A read-only task radar for Paseo 0.22.1+. See the [English overview](./OVERVIEW.md) for snapshot and Markdown modes.
+
+## 工作区的 10 档状态
+
+| 数据来源 | 按优先级从高到低显示 |
+| --- | --- |
+| Paseo 实时会话 | 运行报错、等待授权、运行中（含后台子任务）、刚回复 · 同步摘要中 |
+| 巡检快照 | 待拍板、有异常、等回执、已完成、定时就绪、暂无待办 |
+
+实时状态优先。比如某个工作区的上一轮任务已完成，新一轮开始后，徽章立即切换到「运行中」。回复到达后，徽章先显示「刚回复 · 同步摘要中」，等巡检处理完这条消息，再显示新的结论。
+
+### 选择数据来源
+
+- **结构化快照**。按 [Watcher 安装指南](https://github.com/lotusnowshen/wanda-radar-watcher#快照与状态) 配置巡检。双机部署只需在一台机器上启动巡检，让它向两端发布同一代 `~/.wanda/state/radar-snapshot.json`。插件有订阅时每 3 秒检查一次 `generation`。面板和行徽章共用同一份快照，点击条目可跳转到来源主机。最近收尾只展示过去 24 小时内每个工作区最新的一条结果。
+- **Markdown 降级**。没有巡检且未生成快照，或快照无法读取、校验失败时，插件通过本机 Wanda CLI 读取 `now` 和 `assistant-radar`，解析下方的 Markdown 列表。两种数据源不会混用。停掉巡检后仍可读取的有效快照会继续优先使用。如需切回主题模式，先将旧快照移到别处备份。
 
 ### 界面预览
 
@@ -16,17 +32,6 @@
 
 ---
 
-## 为什么做这个插件
-
-在多 Agent、高频巡检的场景下，以「会话（Session）」为中心的传统看板很容易出现几十张卡片的信息过载，却分不清：
-- 哪些事情**真正卡在你这里等拍板**；
-- 哪些事情**有明确的倒计时死线**（甚至此刻根本没有活跃会话）；
-- 哪些事情**机器在后台正常推进，不用操心**。
-
-**任务雷达**不做重型工单流、不另建任务数据库、不让用户手工维护卡片——它只做一层极轻的**纯只读视觉投影仪**，把你的 Wanda 主助理已经在维护的纯文本记忆变成一抬眼就能扫清的态势面板。
-
----
-
 ## 核心特性
 
 1. **左侧栏余光感知（不打断心流）**
@@ -37,17 +42,17 @@
    - 点击带有关联工作区或会话指针的条目即可直达现场。
 3. **三栏全景大盘 + 右侧可拖拽主助理对话栏**
    - 点击浮层右上角 `展开 ↗` 进入响应式全景页（宽屏三栏并排、窄屏自动单栏，最近收尾默认折叠）；
-   - 右侧嵌入 Paseo 原生 `<AgentChat />` 对话栏，支持拖拽调宽和一键收起。松开分隔条后，Paseo 会在当前设备记住宽度。宽屏下最小 340px，最大为容器宽度的 60%，上限 960px。
-4. **严格纯只读与零额外成本**
-   - 服务端仅调用本机 `wanda memory read --topic now --json` 与 `wanda memory read --topic assistant-radar --json`（有订阅时每 10 秒轮询，支持手动刷新）；
-   - 雷达不写记忆、不建任务库、不在后台调用模型，也不向外部服务上传记忆。主动发送的对话走所选会话的提供方。
+   - 右侧嵌入 Paseo 原生 `<AgentChat />` 对话栏，支持拖拽调宽和一键收起。宽屏下最小 340px，最大为容器宽度的 60%，上限 960px。
+4. **数据与权限**
+   - 插件只读取本地快照、兼容的同步时间和 Wanda 主题。它不写入记忆，也不调用模型。主动发送的聊天消息由所选会话的提供方处理。
+   - 巡检工具单独运行，可能调用模型并更新主题。启用前请阅读 [Watcher 的数据范围说明](https://github.com/lotusnowshen/wanda-radar-watcher#运行前先了解数据范围)。
 
 ---
 
 ## 前置要求
 
 - **Paseo**：守护进程与客户端均为 `0.22.1` 及以上，且已启用插件（`pluginsEnabled: true`）。
-- **Wanda CLI**：运行 Paseo 守护进程的机器需能从 PATH 执行 `wanda` 并访问目标记忆。
+- **Wanda CLI** 用于巡检和 Markdown 模式。需要降级时，请确保 Paseo 守护进程能从 PATH 执行 `wanda` 并读取目标主题。
 - **可选搭配** `paseo-wanda-brain` 位于 [robbin/wanda](https://github.com/robbin/wanda/tree/main/plugins/paseo-wanda-brain)，Paseo 官方插件市场包名为 `robbin/wanda-brain`。不安装它也可以用本机 Wanda CLI 读取任务，并按工作区名称或插件设置绑定已有的主助理会话。
 
 ---
@@ -56,34 +61,34 @@
 
 ### 方式一：直接交给你的 Wanda / Paseo 主助理自动安装（推荐）
 
-把仓库地址和下面这段话发给你的主助理，它会按 [`SETUP-FOR-AGENT.md`](./SETUP-FOR-AGENT.md) 自动完成环境检查、插件安装、三层记忆规则接入与缺失主题初始化：
+如果使用 Markdown 模式，可以把下面这段话发给主助理。已由 Watcher 管理主题时，只需安装插件并核对快照，跳过记忆规则和初始化步骤。
 
 ```text
-帮我安装并接入这个 Paseo 任务雷达插件：https://github.com/current1990/paseo-wanda-radar
+帮我安装并接入这个 Paseo 任务雷达插件：https://github.com/lotusnowshen/paseo-wanda-radar
 请严格按仓库里的 SETUP-FOR-AGENT.md 顺序执行：先检查环境、安装插件，然后把里面的「三层记忆约定」并入你的记忆规则并初始化缺失的 now / assistant-radar 主题。
 ```
 
 ### 方式二：手动通过 Paseo CLI 安装
 
 ```bash
-paseo plugin install github:current1990/paseo-wanda-radar --ref main
+paseo plugin install github:lotusnowshen/paseo-wanda-radar --ref main
 paseo plugin ls paseo-wanda-radar
 ```
 
 确认状态为 `running` 且 `enabled: yes` 即可使用。
 
-### 最小记忆样例
+### Markdown 模式的最小记忆样例
 
-未初始化的主题按空列表显示，不会报错。请让主助理通过 Wanda 维护以下格式，替换示例中的任务、日期和指针。没有关联会话时可省略括号。刷新或等待约 10 秒即可看到变化。
+请让主助理通过 Wanda 维护以下格式。可在任务末尾加上「（工作区 ID · 会话 ID 前 8 位）」用于跳转。修改后可手动刷新。
 
 **`memory/now.md`**
 
 ```markdown
 # Now
 ## Running / Waiting
-- **协议升级**：已启用 HTTP/2；等待 CI/CD 测试（wks_demo1 · ab12cd34）
+- **协议升级**：等待集成测试结果
 ## Handed Off
-- **发布窗口**：请确认是否周五发布（wks_demo2 · ef56ab78）
+- **发布窗口**：请确认是否周五发布
 ## Just Completed
 - **导出修复**：已通过验收
 ```
@@ -96,11 +101,11 @@ paseo plugin ls paseo-wanda-radar
 - **回访**：试用结束后收集反馈
 ```
 
-每条占一行，标题和摘要用中文冒号或英文冒号加空格分开。摘要保留分号和双段技术词，清理明确的文件路径、工作区和会话指针。死线和“今天”都按守护进程本地时区判断。主题过长时显示已返回的条目并提示截断，读取失败时显示原因。
+每条占一行，标题和摘要用中文冒号或英文冒号加空格分开。死线和“今天”都按守护进程本地时区判断。主题缺失、内容截断或读取失败时，该主题会标为暂不可用，另一主题仍可展示。
 
 ---
 
-## 配套的三层记忆模型
+## Markdown 模式的三层记忆模型
 
 本插件与 Wanda 记忆配合使用时，推荐按职责清晰分层（完整规则模板见 [`SETUP-FOR-AGENT.md`](./SETUP-FOR-AGENT.md)）：
 
@@ -110,7 +115,7 @@ paseo plugin ls paseo-wanda-radar
 | `memory/now.md` | 跨会话高热快照，固定三段：`## Running / Waiting`、`## Handed Off`、`## Just Completed` | 自动映射到「机器在途」「待我拍板」「最近刚收尾」与工作区行内徽章 |
 | `memory/assistant-radar.md` | 有明确收口节点的远期跟进与时间死线（支持 `until YYYY-MM-DD HH:MM`） | 平时在「远距雷达」；距死线 `<= 24h` 或已过期自动置顶到「待我拍板 / 今日死线」 |
 
-**读写边界**：所有记忆修改统一由主助理通过 Wanda 写入接口维护；雷达插件只通过 Wanda CLI 只读投影，绝不直接改写记忆文件。
+**读写边界**：手动维护时，由主助理通过 Wanda 接口写入。启用 Watcher 后，避免手工修改已交给巡检维护的条目。
 
 ---
 
