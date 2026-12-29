@@ -10,8 +10,11 @@ export const assistantName = (name?: string | null) => name?.trim() || "主助�
 export function assistantQuery(names: ReadonlyMap<string, string>, preference = "") {
   const target = preference.trim().toLowerCase();
   function rank(agent: Agent) {
-    if (agent.labels?.["wanda.role"] === "secretary") return 4;
     const name = names.get(agent.hostId ? agent.hostId + "/" + agent.workspaceId : agent.workspaceId)?.trim().toLowerCase();
+    if (agent.labels?.["wanda.role"] === "secretary") {
+      if (target && name === target) return 6;
+      return agent.labels["wanda.secretary"] === "heshen" ? 5 : 4;
+    }
     if (name === undefined) return 0;
     if (target) return name === target ? 1 : 0;
     if (/^(📬\s*)?助理秘书总台$/.test(name)) return 3;

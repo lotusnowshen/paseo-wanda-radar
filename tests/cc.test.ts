@@ -72,3 +72,16 @@ test("role survives rename and outranks stale settings and title matches", () =>
   assert.equal(resolve([main, renamed], "My Desk"), renamed);
   assert.equal(resolve([{ ...renamed, background: true }]), null);
 });
+
+test("six simultaneous desks select the named secretary or heshen across hosts", () => {
+  const desks = ["a","b","c","d","heshen","f"].map(id => ({
+    ...main, id, workspaceId: id, hostId: id === "heshen" ? "remote" : "local",
+    labels: { "wanda.role": "secretary", "wanda.secretary": id },
+  }));
+  const map = new Map(desks.map(a => [a.hostId + "/" + a.id, "Desk " + a.id]));
+  for (const [preference, expected] of [["", "heshen"], ["stale", "heshen"], ["Desk c", "c"]]) {
+    const query = assistantQuery(map, preference);
+    const sorted = desks.filter(query.where).sort(query.orderBy);
+    assert.equal(selectDesk(sorted.filter(a => query.rank(a) === query.rank(sorted[0]!)), "local", true)?.id, expected);
+  }
+});

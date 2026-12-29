@@ -18,7 +18,7 @@ export function AssistantSettings() {
   const name = (draft ?? value).trim();
   return <SettingsCard>
     <SettingsInput key={state.revision} label="主助理工作区" initialValue={value}
-      hint="优先匹配秘书标签。无标签时按此名称或自动识别。" placeholder="自动识别"
+      hint="多位秘书时优先精确匹配工作区名，否则自动识别和珅。" placeholder="自动识别"
       onChangeText={setDraft} disabled={state.saving} error={state.saveError} />
     <SettingsAction label="仅此设备" actionLabel="保存" disabled={state.saving || name === value}
       onPress={() => void state.save({ assistantWorkspace: name }, state.revision)} />
