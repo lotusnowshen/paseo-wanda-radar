@@ -5,33 +5,52 @@ import {
   type PluginPopoverProps, type PluginScreenProps, type PluginSidebarItemProps,
 } from "@getpaseo/plugin/client";
 import { AgentChat, Icon, ScrollView, SidebarRow, WorkspaceRowBadge } from "@getpaseo/plugin/client/ui";
-import { refresh, type Item, type Snapshot } from "../shared/radar";
+import { refresh, type Snapshot } from "../shared/radar";
 import { chatWidth } from "./width";
 import { assistantName, assistantQuery } from "./cc";
 import { preferences } from "./settings";
-import { badge, destination, displayTime, project, type Row } from "./model";
+import { combine, state, type Live } from "./live";
+import { badge, destination, displayTime, type Row } from "./model";
 
 type Store = { useData(): Snapshot | undefined; update(data: Snapshot): void };
 
-function useRadar(hostId: string, data?: Snapshot) {
-  const hosts = [hostId];
-  const groups = useAgents({ hosts, groupBy: a => a.workspaceId });
-  const agents = groups.flatMap(g => g.items.map(a => ({ id: a.id, workspaceId: g.key })));
-  const attention = useAgents({ hosts, where: a => !a.background && a.requiresAttention });
-  const errors = useAgents({ hosts, where: a => a.status === "error" });
-  return project(data?.items ?? [], agents, attention, errors);
+function useRadar(hostId: string, data?: Snapshot, workspaceId?: string) {
+  // Refs alone do not change on status updates. Track the displayed fields in group metadata.
+  const groups = useAgents({
+    hosts: [hostId],
+    where: a => !a.background && (!workspaceId || a.workspaceId === workspaceId),
+    orderBy: ["lastActivityAt", "desc"],
+    groupBy: a => ({ key: a.id, title: JSON.stringify([a.workspaceId, a.title, state(a)]) }),
+  });
+  return useMemo(() => {
+    const agents = groups.map(({ key, title }): Live => {
+      const [workspaceId, name, status] = JSON.parse(title!);
+      return { id: key, workspaceId, title: name, status };
+    });
+    return combine((data?.items ?? []).filter(i => !workspaceId || i.workspaceId === workspaceId), agents);
+  }, [groups, data, workspaceId]);
 }
 
-export function WorkspaceBadge({ items, hostId }: { items: Item[]; hostId: string }) {
-  const flagged = useAgents({ hosts: [hostId], where: a =>
-    a.workspaceId === items[0].workspaceId && (a.requiresAttention || a.status === "error") });
-  const props = badge(items, flagged.map(a => ({ id: a.id, workspaceId: items[0].workspaceId })));
-  return props && <WorkspaceRowBadge {...props} />;
+export function WorkspaceBadge({ workspaceId, hostId, data }: {
+  workspaceId: string; hostId: string; data?: Snapshot;
+}) {
+  const { urgent, running, done } = useRadar(hostId, data, workspaceId);
+  const rows = [...urgent, ...running, ...done];
+  const row = urgent.find(i => i.warning) ?? rows[0];
+  if (!row) return null;
+  if (!row.target) {
+    const props = badge(rows, []);
+    return props && <WorkspaceRowBadge {...props} />;
+  }
+  const tone = row.warning ? "danger" : urgent.length ? "warning" : running.length ? "success" : "muted";
+  const count = rows.filter(i => i.target && i.section !== "radar").length;
+  const label = row.summary.split(" · ")[0] + (count > 1 ? " · " + count + " 个会话" : " · " + row.title);
+  return <WorkspaceRowBadge tone={tone} label={Array.from(label).slice(0, 24).join("")} />;
 }
 
 export function Header({ theme, host, openPopover, useData, update }: PluginSidebarItemProps & Store) {
   const data = useData();
-  const { urgent } = useRadar(host.id, data);
+  const { urgent, running } = useRadar(host.id, data);
   const clocks = urgent.filter(i => i.due).length;
   const c = theme.colors;
   const size = theme.fontSize?.sm ?? 12;
@@ -40,7 +59,7 @@ export function Header({ theme, host, openPopover, useData, update }: PluginSide
     trailing={<View style={{ flexDirection: "row", alignItems: "center", gap: 5 }}>
       <Text style={{ fontSize: size, color: urgent.length ? c.statusDanger : c.foregroundMuted,
         backgroundColor: c.surface2, fontWeight: "600", borderRadius: 6, paddingHorizontal: 7, paddingVertical: 2 }}>
-        {urgent.length ? "● " + urgent.length : data?.unavailable.length ? "!" : data ? "0" : "…"}
+        {urgent.length ? "● " + urgent.length : running.length ? "运行 " + running.length : "0"}
       </Text>
       {clocks > 0 && <Text style={{ color: c.statusWarning, fontSize: size }}>⏰ {clocks}</Text>}
     </View>} />;
@@ -117,10 +136,10 @@ export function RadarView(props: RadarProps) {
   const [width, setWidth] = useState(0);
   const [chat, setChat] = useState<boolean>();
   const data = useData();
-  const { urgent, running, far, done, extra } = useRadar(host.id, data);
+  const { urgent, running, far, done } = useRadar(host.id, data);
   const workspaces = assistant.workspaces;
   const reload = useRpc(refresh);
-  const [expanded, expand] = useState(false);
+  const [expanded, expand] = useState(!!full);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const c = theme.colors;
@@ -169,7 +188,6 @@ export function RadarView(props: RadarProps) {
   }
   const unavailable = data?.unavailable.join("、");
   const synced = data?.synced ? new Date(data.synced).toTimeString().slice(0, 8) : "未同步";
-  const pending = extra > 0 && data?.synced && !data.unavailable.includes("now") ? extra : 0;
   const refreshButton = (
     <Pressable accessibilityRole="button" accessibilityLabel="刷新" disabled={busy} onPress={sync} style={{ padding: 9 }}>
       <Icon name="RefreshCw" size={16} color={busy ? c.accent : c.foregroundMuted} />
@@ -177,8 +195,8 @@ export function RadarView(props: RadarProps) {
   );
   const notice = !!(error || unavailable) && <Text style={{ ...small, color: c.statusWarning }}>
     {error || unavailable + " 暂不可用"}</Text>;
-  const decisions = section("待我拍板 / 今日死线", c.statusDanger, urgent);
-  const machines = section(full ? "机器在途 / 等待中" : "机器在途", c.statusSuccess, running);
+  const decisions = section("待处理与临近截止", c.statusDanger, urgent);
+  const machines = section("运行中", c.statusSuccess, running);
 
   if (full) {
     const wide = width >= 840 && !layout.compact;
@@ -190,10 +208,8 @@ export function RadarView(props: RadarProps) {
         paddingVertical: 14, borderBottomWidth: 1, borderColor: c.border }}>
         <View style={{ flexGrow: 1, flexShrink: 1, gap: 4 }}>
           <Text style={{ ...normal, fontSize: theme.fontSize?.xl ?? 20, fontWeight: "600" }}>任务雷达 · 全景</Text>
-          <Text numberOfLines={1} style={small}>仅只读 · 变更请对话 {assistant.name}　{synced}</Text>
+          <Text numberOfLines={1} style={small}>Paseo 实时状态 · Wanda {synced}</Text>
         </View>
-        {pending > 0 && <Text style={{ ...small, color: c.statusWarning, backgroundColor: c.surface1,
-          paddingHorizontal: 10, paddingVertical: 5, borderRadius: 16 }}>⚡ {pending} 个未纳管会话待处理</Text>}
         <Pressable accessibilityRole="button" accessibilityState={{ expanded: showChat }}
           onPress={() => setChat(!showChat)} style={{ padding: 8, maxWidth: "50%" }}>
           <Text numberOfLines={1} style={small}>{showChat ? "收起" : "对话"} {assistant.name}</Text>
@@ -207,10 +223,10 @@ export function RadarView(props: RadarProps) {
             <View style={column}>{decisions}</View>
             <View style={column}>{machines}</View>
             <View style={column}>
-              {section("远距雷达", c.foregroundMuted, far, "🧭")}
+              {section("后续跟进", c.foregroundMuted, far, "🧭")}
               <Pressable accessibilityRole="button" accessibilityState={{ expanded }} onPress={() => expand(!expanded)}
                 style={{ borderTopWidth: 1, borderColor: c.border, paddingVertical: 12 }}>
-                <Text style={small}>⚪ 最近刚收尾 ({done.length})　{expanded ? "▴" : "▾"}</Text>
+                <Text style={small}>⚪ 已完成、空闲与关闭 ({done.length})　{expanded ? "▴" : "▾"}</Text>
               </Pressable>
               {expanded && <View style={{ gap: 6 }}>{done.map(renderRow)}</View>}
             </View>
@@ -236,16 +252,17 @@ export function RadarView(props: RadarProps) {
     <ScrollView style={{ flexShrink: 1 }} contentContainerStyle={{ paddingVertical: 12 }}>
       {notice}
       {decisions}
-      {pending > 0 && <Text numberOfLines={1} style={{ ...small, marginBottom: 12 }}>⚡ 另有 {pending} 个未纳管会话待处理</Text>}
       {machines}
+      <Text style={small}>已完成、空闲与关闭 ({done.length})</Text>
+      {done.slice(0, 3).map(renderRow)}
       <Pressable accessibilityRole="button" accessibilityState={{ expanded }} onPress={() => expand(!expanded)}
         style={{ paddingVertical: 7 }}>
-        <Text style={small}>🧭 远距雷达 ({far.length})　{expanded ? "▴" : "▾"}</Text>
+        <Text style={small}>🧭 后续跟进 ({far.length})　{expanded ? "▴" : "▾"}</Text>
       </Pressable>
       {expanded && <View style={{ gap: 5 }}>{far.map(renderRow)}</View>}
     </ScrollView>
     <Text style={{ ...small, borderTopWidth: 1, borderColor: c.border, paddingVertical: 10 }}>
-      仅只读视图 · 变更请对话 {assistant.name}　{synced}
+      Paseo 实时状态 · Wanda {synced}
     </Text>
   </View>;
 }

@@ -45,8 +45,7 @@ export default function contribute(client: PluginClientContext) {
   const badges = client.addWorkspaceRowBadgeItem({
     id: "status", title: "任务雷达", icon: "Radar",
     Component: ({ workspaceId, host }: PluginWorkspaceRowBadgeItemProps) => {
-      const rows = useData()?.items.filter(i => i.workspaceId === workspaceId);
-      return rows?.length ? <WorkspaceBadge items={rows} hostId={host.id} /> : null;
+      return <WorkspaceBadge workspaceId={workspaceId} hostId={host.id} data={useData()} />;
     },
   });
   return () => { stopped = true; clearTimeout(retry); stream(); header(); badges(); screen(); settings(); };

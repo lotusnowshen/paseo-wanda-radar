@@ -203,3 +203,9 @@ test("progress counts survive removal of metadata", () => {
   const [row] = items("## Running\n- **Tests**: 已通过（12/12）（wks_sample · 1234abcd）。", "now", now);
   assert.equal(row.summary, "已通过（12/12）。");
 });
+
+test("a list of actions followed by a historical workspace and a session stays one item", () => {
+  const list = items("## Just Completed\n- **核查**：整理、复核，归档 wks_old（wks_new · 12345678）", "now", now);
+  assert.equal(list.length, 1);
+  assert.equal(list[0].workspaceId, "wks_new");
+});
